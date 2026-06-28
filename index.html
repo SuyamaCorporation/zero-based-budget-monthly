@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ゼロベース 月次予算 配分プランナー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>canvas { max-width: 100%; }</style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen">
+<div class="max-w-5xl mx-auto px-4 py-8">
+  <h1 class="text-3xl font-bold text-center text-emerald-400 mb-2">💰 ゼロベース月次予算プランナー</h1>
+  <p class="text-center text-gray-400 mb-8">月収を0円になるまで全て配分しよう</p>
+
+  <!-- 月選択と収入 -->
+  <div class="bg-gray-900 rounded-2xl p-6 mb-6">
+    <div class="flex flex-wrap items-center gap-4">
+      <div>
+        <label class="text-xs text-gray-400">対象月</label>
+        <select id="monthSelect" onchange="loadMonth()" class="ml-2 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
+        </select>
+      </div>
+      <div class="flex-1">
+        <label class="text-xs text-gray-400">月収入（手取り・円）</label>
+        <input id="income" type="number" value="300000" oninput="updateBudget()" class="ml-2 w-44 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
+      </div>
+      <!-- 未配分残高 -->
+      <div class="text-center">
+        <div class="text-xs text-gray-400">未配分残高</div>
+        <div id="remaining" class="text-2xl font-bold text-emerald-400">¥0</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="flex gap-6">
+    <!-- 予算配分テーブル -->
+    <div class="flex-1">
+      <div class="bg-gray-900 rounded-2xl p-6 mb-4">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-lg font-semibold text-gray-200">予算配分</h2>
+          <button onclick="exportCSV()" class="px-4 py-2 bg-emerald-700 hover:bg-emerald-600 rounded-xl text-sm font-medium transition">⬇️ CSVエクスポート</button>
+        </div>
+        <div id="categoryList" class="space-y-2"></div>
+        <!-- カスタムカテゴリ追加 -->
+        <div class="mt-4 flex gap-2">
+          <input id="newCatName" type="text" placeholder="カテゴリ名" class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
+          <button onclick="addCategory()" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm transition">+ 追加</button>
+        </div>
+      </div>
+
+      <!-- 50/30/20ルール比較 -->
+      <div class="bg-gray-900 rounded-2xl p-6">
+        <h2 class="text-sm font-semibold text-gray-300 mb-4">📏 50/30/20ルール比較</h2>
+        <div class="space-y-3">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-gray-400">必需品（住居/食費/交通/保険）<br><span class="text-gray-500">目標: 50%</span></span>
+              <span id="rule50" class="text-white font-medium">0%</span>
+            </div>
+            <div class="bg-gray-800 rounded-full h-2">
+              <div id="rule50bar" class="bg-blue-500 h-2 rounded-full transition-all" style="width:0%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-gray-400">娯楽（娯楽/その他）<br><span class="text-gray-500">目標: 30%</span></span>
+              <span id="rule30" class="text-white font-medium">0%</span>
+            </div>
+            <div class="bg-gray-800 rounded-full h-2">
+              <div id="rule30bar" class="bg-yellow-500 h-2 rounded-full transition-all" style="width:0%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-gray-400">貯蓄・投資<br><span class="text-gray-500">目標: 20%</span></span>
+              <span id="rule20" class="text-white font-medium">0%</span>
+            </div>
+            <div class="bg-gray-800 rounded-full h-2">
+              <div id="rule20bar" class="bg-green-500 h-2 rounded-full transition-all" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ドーナツチャート -->
+    <div class="w-72 flex-shrink-0 space-y-4">
+      <div class="bg-gray-900 rounded-2xl p-5">
+        <h2 class="text-sm font-semibold text-gray-300 mb-3">カテゴリ比率</h2>
+        <canvas id="donut" width="240" height="240"></canvas>
+        <div id="donutLegend" class="mt-3 space-y-1"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'zero_budget_v1';
+
+const DEFAULT_CATEGORIES = [
+  { id: 'housing', name: '住居費', amount: 0, type: 'needs', color: '#3b82f6' },
+  { id: 'food', name: '食費', amount: 0, type: 'needs', color: '#22c55e' },
+  { id: 'transport', name: '交通費', amount: 0, type: 'needs', color: '#f59e0b' },
+  { id: 'insurance', name: '保険', amount: 0, type: 'needs', color: '#8b5cf6' },
+  { id: 'entertainment', name: '娯楽', amount: 0, type: 'wants', color: '#ec4899' },
+  { id: 'dining', name: '外食', amount: 0, type: 'wants', color: '#f97316' },
+  { id: 'savings', name: '貯蓄', amount: 0, type: 'savings', color: '#14b8a6' },
+  { id: 'investment', name: '投資', amount: 0, type: 'savings', color: '#06b6d4' },
+  { id: 'other', name: 'その他', amount: 0, type: 'wants', color: '#6b7280' },
+];
+
+function getCurrentMonth() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+function getData() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { return {}; }
+}
+function saveData(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+
+function getMonthData(month) {
+  const data = getData();
+  if (!data[month]) {
+    data[month] = { income: 300000, categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)) };
+    saveData(data);
+  }
+  return data[month];
+}
+
+let currentMonth = getCurrentMonth();
+let monthData = null;
+
+function initMonthSelect() {
+  const sel = document.getElementById('monthSelect');
+  const months = [];
+  const now = new Date();
+  for (let i = -2; i <= 3; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    const label = d.getFullYear() + '年' + (d.getMonth() + 1) + '月';
+    months.push({ key, label });
+  }
+  sel.innerHTML = months.map(m => `<option value="${m.key}" ${m.key === currentMonth ? 'selected' : ''}>${m.label}</option>`).join('');
+}
+
+function loadMonth() {
+  currentMonth = document.getElementById('monthSelect').value;
+  monthData = getMonthData(currentMonth);
+  document.getElementById('income').value = monthData.income;
+  renderCategories();
+  updateBudget();
+}
+
+function renderCategories() {
+  const el = document.getElementById('categoryList');
+  el.innerHTML = monthData.categories.map((cat, i) => `
+    <div class="flex items-center gap-3">
+      <div class="w-3 h-3 rounded-full flex-shrink-0" style="background:${cat.color}"></div>
+      <span class="text-sm text-gray-300 w-28 flex-shrink-0">${cat.name}</span>
+      <input type="number" value="${cat.amount}" min="0" oninput="updateCat(${i}, this.value)"
+        class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-emerald-500">
+      <span class="text-xs text-gray-500 w-12 text-right" id="pct-${i}">0%</span>
+      ${cat.id.startsWith('custom') ? `<button onclick="removeCat(${i})" class="text-red-500 hover:text-red-300 text-sm">✕</button>` : '<div class="w-5"></div>'}
+    </div>
+  `).join('');
+}
+
+function updateCat(idx, val) {
+  monthData.categories[idx].amount = parseFloat(val) || 0;
+  const data = getData();
+  data[currentMonth] = monthData;
+  saveData(data);
+  updateBudget();
+}
+
+function removeCat(idx) {
+  monthData.categories.splice(idx, 1);
+  const data = getData();
+  data[currentMonth] = monthData;
+  saveData(data);
+  renderCategories();
+  updateBudget();
+}
+
+function addCategory() {
+  const name = document.getElementById('newCatName').value.trim();
+  if (!name) return;
+  monthData.categories.push({ id: 'custom_' + Date.now(), name, amount: 0, type: 'wants', color: '#' + Math.floor(Math.random()*0xffffff).toString(16).padStart(6,'0') });
+  const data = getData();
+  data[currentMonth] = monthData;
+  saveData(data);
+  renderCategories();
+  document.getElementById('newCatName').value = '';
+}
+
+function updateBudget() {
+  const income = parseFloat(document.getElementById('income').value) || 0;
+  monthData.income = income;
+  const data = getData();
+  data[currentMonth] = monthData;
+  saveData(data);
+
+  const total = monthData.categories.reduce((a, c) => a + c.amount, 0);
+  const remaining = income - total;
+  const remEl = document.getElementById('remaining');
+  remEl.textContent = '¥' + Math.round(remaining).toLocaleString('ja-JP');
+  remEl.className = 'text-2xl font-bold ' + (Math.abs(remaining) < 100 ? 'text-emerald-400' : remaining > 0 ? 'text-yellow-400' : 'text-red-400');
+
+  // Update percentages
+  monthData.categories.forEach((cat, i) => {
+    const pct = income > 0 ? Math.round(cat.amount / income * 100) : 0;
+    const el = document.getElementById('pct-' + i);
+    if (el) el.textContent = pct + '%';
+  });
+
+  // 50/30/20 rule
+  const needs = monthData.categories.filter(c => c.type === 'needs').reduce((a, c) => a + c.amount, 0);
+  const wants = monthData.categories.filter(c => c.type === 'wants').reduce((a, c) => a + c.amount, 0);
+  const savings = monthData.categories.filter(c => c.type === 'savings').reduce((a, c) => a + c.amount, 0);
+
+  const needsPct = income > 0 ? Math.round(needs / income * 100) : 0;
+  const wantsPct = income > 0 ? Math.round(wants / income * 100) : 0;
+  const savingsPct = income > 0 ? Math.round(savings / income * 100) : 0;
+
+  document.getElementById('rule50').textContent = needsPct + '%';
+  document.getElementById('rule30').textContent = wantsPct + '%';
+  document.getElementById('rule20').textContent = savingsPct + '%';
+  document.getElementById('rule50bar').style.width = Math.min(needsPct, 100) + '%';
+  document.getElementById('rule30bar').style.width = Math.min(wantsPct, 100) + '%';
+  document.getElementById('rule20bar').style.width = Math.min(savingsPct, 100) + '%';
+  document.getElementById('rule50bar').style.background = needsPct > 55 ? '#ef4444' : '#3b82f6';
+  document.getElementById('rule30bar').style.background = wantsPct > 35 ? '#ef4444' : '#f59e0b';
+  document.getElementById('rule20bar').style.background = savingsPct < 15 ? '#ef4444' : '#22c55e';
+
+  drawDonut();
+}
+
+function drawDonut() {
+  const canvas = document.getElementById('donut');
+  const ctx = canvas.getContext('2d');
+  const W = 240, H = 240;
+  canvas.width = W; canvas.height = H;
+  ctx.clearRect(0, 0, W, H);
+
+  const income = parseFloat(document.getElementById('income').value) || 1;
+  const cats = monthData.categories.filter(c => c.amount > 0);
+  if (cats.length === 0) return;
+
+  const cx = W / 2, cy = H / 2, r = 90, inner = 55;
+  let startAngle = -Math.PI / 2;
+
+  cats.forEach(cat => {
+    const slice = (cat.amount / income) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, startAngle, startAngle + slice);
+    ctx.closePath();
+    ctx.fillStyle = cat.color;
+    ctx.fill();
+    startAngle += slice;
+  });
+
+  // Inner circle (donut hole)
+  ctx.beginPath();
+  ctx.arc(cx, cy, inner, 0, Math.PI * 2);
+  ctx.fillStyle = '#111827';
+  ctx.fill();
+
+  // Center text
+  const remaining = income - monthData.categories.reduce((a, c) => a + c.amount, 0);
+  ctx.fillStyle = Math.abs(remaining) < 100 ? '#34d399' : remaining > 0 ? '#fbbf24' : '#f87171';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('残', cx, cy - 6);
+  ctx.fillText('¥' + Math.round(remaining / 1000) + 'k', cx, cy + 12);
+
+  // Legend
+  const legend = document.getElementById('donutLegend');
+  legend.innerHTML = cats.map(c => `
+    <div class="flex items-center justify-between text-xs">
+      <div class="flex items-center gap-1.5">
+        <div class="w-2.5 h-2.5 rounded-full" style="background:${c.color}"></div>
+        <span class="text-gray-300">${c.name}</span>
+      </div>
+      <span class="text-gray-400">¥${c.amount.toLocaleString()}</span>
+    </div>
+  `).join('');
+}
+
+function exportCSV() {
+  const income = monthData.income;
+  let csv = `月次予算（${currentMonth}）\n月収入,${income}\n\nカテゴリ,予算額,比率\n`;
+  monthData.categories.forEach(c => {
+    const pct = income > 0 ? (c.amount / income * 100).toFixed(1) : 0;
+    csv += `${c.name},${c.amount},${pct}%\n`;
+  });
+  csv += `合計,${monthData.categories.reduce((a, c) => a + c.amount, 0)}\n`;
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `budget-${currentMonth}.csv`;
+  a.click();
+}
+
+initMonthSelect();
+loadMonth();
+</script>
+</body>
+</html>
